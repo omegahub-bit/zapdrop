@@ -1,4 +1,4 @@
-const cacheVersion = 'v1.11.3-zapdrop.4';
+const cacheVersion = 'v1.11.3-zapdrop.5';
 const cacheTitle = `zapdrop-cache-${cacheVersion}`;
 const relativePathsToCache = [
     './',
