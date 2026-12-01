@@ -760,48 +760,42 @@ class RTCPeer extends Peer {
     }
 
     _connect() {
-        if (!this._conn || this._conn.signalingState === "closed") this._openConnection();
-
-        if (this._isCaller) {
-            this._openChannel();
-        }
-        else {
-            this._conn.ondatachannel = e => this._onChannelOpened(e);
-        }
+        if (!this._conn || this._conn.signalingState === 'closed') this._openConnection();
+        if (this._isCaller && !this._isConnected() && !this._isConnecting()) this._openChannel(this._conn);
     }
 
     _openConnection() {
-        this._conn = new RTCPeerConnection(this.rtcConfig);
-        this._conn.onicecandidate = e => this._onIceCandidate(e);
-        this._conn.onicecandidateerror = event => {
-            if (this._diagnose) console.info('ZapDrop ICE server error', event.errorCode);
+        const connection = new RTCPeerConnection(this.rtcConfig);
+        this._conn = connection;
+        this._channel = null;
+        this._pendingIce = [];
+        connection.ondatachannel = ({channel}) => this._attachChannel(connection, channel);
+        connection.onicecandidate = event => {
+            if (connection === this._conn) this._onIceCandidate(event);
         };
-        this._conn.onconnectionstatechange = _ => this._onConnectionStateChange();
-        this._conn.oniceconnectionstatechange = e => this._onIceConnectionStateChange(e);
+        connection.onicecandidateerror = event => {
+            if (connection === this._conn && this._diagnose) console.info('ZapDrop ICE server error', event.errorCode);
+        };
+        connection.onconnectionstatechange = () => {
+            if (connection === this._conn) this._onConnectionStateChange();
+        };
+        connection.oniceconnectionstatechange = event => {
+            if (connection === this._conn) this._onIceConnectionStateChange(event);
+        };
     }
 
-    _openChannel() {
-        if (!this._conn) return;
-
-        const channel = this._conn.createDataChannel('data-channel', {
-            ordered: true,
-            reliable: true // Obsolete. See https://developer.mozilla.org/en-US/docs/Web/API/RTCDataChannel/reliable
-        });
-        channel.onopen = e => this._onChannelOpened(e);
-        channel.onerror = e => this._onError(e);
-
-        this._conn
-            .createOffer()
-            .then(d => this._onDescription(d))
-            .catch(e => this._onError(e));
+    _openChannel(connection) {
+        const channel = connection.createDataChannel('data-channel', {ordered: true});
+        this._attachChannel(connection, channel);
+        connection.createOffer()
+            .then(description => this._onDescription(description, connection))
+            .catch(error => this._onError(error));
     }
 
-    _onDescription(description) {
-        // description.sdp = description.sdp.replace('b=AS:30', 'b=AS:1638400');
-        this._conn
-            .setLocalDescription(description)
-            .then(_ => this._sendSignal({ sdp: description }))
-            .catch(e => this._onError(e));
+    async _onDescription(description, connection) {
+        if (connection !== this._conn) return;
+        await connection.setLocalDescription(description);
+        if (connection === this._conn) this._sendSignal({sdp: description});
     }
 
     _onIceCandidate(event) {
@@ -811,20 +805,21 @@ class RTCPeer extends Peer {
     }
 
     async onServerMessage(message) {
-        if (!this._conn) this._connect();
+        if (!this._conn || this._conn.signalingState === 'closed') this._openConnection();
         const connection = this._conn;
 
         try {
             if (message.sdp) {
                 if (this._diagnose) console.info('ZapDrop remote SDP', message.sdp.type);
                 await connection.setRemoteDescription(message.sdp);
+                if (connection !== this._conn) return;
                 const candidates = this._pendingIce.splice(0);
                 for (const candidate of candidates) {
                     await connection.addIceCandidate(candidate).catch(error => this._onError(error));
                 }
                 if (message.sdp.type === 'offer') {
                     const answer = await connection.createAnswer();
-                    this._onDescription(answer);
+                    await this._onDescription(answer, connection);
                 }
             } else if (message.ice) {
                 if (this._diagnose) console.info('ZapDrop remote ICE candidate');
@@ -839,42 +834,52 @@ class RTCPeer extends Peer {
         }
     }
 
-    _onChannelOpened(event) {
-        console.log('RTC: channel opened with', this._peerId);
-        const channel = event.channel || event.target;
-        channel.binaryType = 'arraybuffer';
-        channel.onmessage = e => this._onMessage(e.data);
-        channel.onclose = _ => this._onChannelClosed();
+    _attachChannel(connection, channel) {
+        if (connection !== this._conn || this._isConnected() || this._isConnecting()) {
+            channel.close();
+            return;
+        }
+
         this._channel = channel;
-        Events.on('beforeunload', e => this._onBeforeUnload(e));
-        Events.on('pagehide', _ => this._onPageHide());
-        Events.fire('peer-connected', {peerId: this._peerId, connectionHash: this.getConnectionHash()});
+        channel.binaryType = 'arraybuffer';
+
+        const isCurrent = () => connection === this._conn && channel === this._channel;
+        const finalize = () => {
+            if (!isCurrent() || channel.readyState !== 'open') return;
+            const connectionHash = this.getConnectionHash(connection);
+            if (!connectionHash) return;
+            channel.onopen = null;
+            connection.removeEventListener('signalingstatechange', finalize);
+            if (!this._lifecycleBound) {
+                this._lifecycleBound = true;
+                Events.on('beforeunload', event => this._onBeforeUnload(event));
+                Events.on('pagehide', () => this._onPageHide());
+            }
+            Events.fire('peer-connected', {peerId: this._peerId, connectionHash});
+            channel.onmessage = event => {
+                if (isCurrent()) this._onMessage(event.data);
+            };
+        };
+
+        channel.onclose = () => {
+            connection.removeEventListener('signalingstatechange', finalize);
+            if (isCurrent()) this._onChannelClosed();
+        };
+        channel.onerror = event => {
+            if (isCurrent()) this._onError(event);
+        };
+        channel.onopen = finalize;
+        connection.addEventListener('signalingstatechange', finalize);
+        finalize();
     }
 
-    getConnectionHash() {
-        const localDescriptionLines = this._conn.localDescription.sdp.split("\r\n");
-        const remoteDescriptionLines = this._conn.remoteDescription.sdp.split("\r\n");
-        let localConnectionFingerprint, remoteConnectionFingerprint;
-        for (let i=0; i<localDescriptionLines.length; i++) {
-            if (localDescriptionLines[i].startsWith("a=fingerprint:")) {
-                localConnectionFingerprint = localDescriptionLines[i].substring(14);
-                break;
-            }
-        }
-        for (let i=0; i<remoteDescriptionLines.length; i++) {
-            if (remoteDescriptionLines[i].startsWith("a=fingerprint:")) {
-                remoteConnectionFingerprint = remoteDescriptionLines[i].substring(14);
-                break;
-            }
-        }
-        const combinedFingerprints = this._isCaller
-            ? localConnectionFingerprint + remoteConnectionFingerprint
-            : remoteConnectionFingerprint + localConnectionFingerprint;
-        let hash = cyrb53(combinedFingerprints).toString();
-        while (hash.length < 16) {
-            hash = "0" + hash;
-        }
-        return hash;
+    getConnectionHash(connection) {
+        const fingerprint = /(?:^|\r?\n)a=fingerprint:([^\r\n]+)/;
+        const local = connection.localDescription?.sdp?.match(fingerprint)?.[1];
+        const remote = connection.remoteDescription?.sdp?.match(fingerprint)?.[1];
+        if (!local || !remote) return null;
+        const combined = this._isCaller ? local + remote : remote + local;
+        return cyrb53(combined).toString().padStart(16, '0');
     }
 
     _onBeforeUnload(e) {
@@ -897,10 +902,9 @@ class RTCPeer extends Peer {
     }
 
     _onChannelClosed() {
+        this._channel = null;
         console.log('RTC: channel closed', this._peerId);
         Events.fire('peer-disconnected', this._peerId);
-        if (!this._isCaller) return;
-        this._connect(); // reopen the channel
     }
 
     _onConnectionStateChange() {
@@ -1109,7 +1113,7 @@ class PeersManager {
     }
 
     _onRespondToFileTransferRequest(detail) {
-        this.peers[detail.to]._respondToFileTransferRequest(detail.accepted);
+        this.peers[detail.to]?._respondToFileTransferRequest(detail.accepted);
     }
 
     async _onFilesSelected(message) {
