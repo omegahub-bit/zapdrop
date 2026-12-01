@@ -129,7 +129,7 @@ export default class PairDropWsServer {
     _signalAndRelay(sender, message) {
         if (!['ip', 'secret', 'public-id'].includes(message.roomType)) return;
         if (typeof message.to !== 'string' || !Peer.isValidUuid(message.to)) return;
-        const roomId = message.roomType === 'ip' ? sender.ip : message.roomId;
+        const roomId = message.roomType === 'ip' ? sender.discoveryRoom : message.roomId;
         if (typeof roomId !== 'string') return;
         if (message.roomType === 'secret' && !sender.roomSecrets.includes(roomId)) return;
         if (message.roomType === 'public-id' && sender.publicRoomId !== roomId) return;
@@ -363,7 +363,7 @@ export default class PairDropWsServer {
     }
 
     _joinIpRoom(peer) {
-        this._joinRoom(peer, 'ip', peer.ip);
+        if (peer.discoveryRoom) this._joinRoom(peer, 'ip', peer.discoveryRoom);
     }
 
     _joinSecretRoom(peer, roomSecret) {
@@ -402,7 +402,7 @@ export default class PairDropWsServer {
 
 
     _leaveIpRoom(peer, disconnect = false) {
-        this._leaveRoom(peer, 'ip', peer.ip, disconnect);
+        if (peer.discoveryRoom) this._leaveRoom(peer, 'ip', peer.discoveryRoom, disconnect);
     }
 
     _leaveSecretRoom(peer, roomSecret, disconnect = false) {
