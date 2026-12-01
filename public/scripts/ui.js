@@ -1,3 +1,15 @@
+function zapDropInviteUrl(param, value) {
+    if (location.hostname === 'muraljp-zapdrop.gustavoxoji.workers.dev') {
+        const url = new URL('https://muraljp.com/zapdrop');
+        url.hash = new URLSearchParams({[param]: value}).toString();
+        return url.href;
+    }
+
+    const url = new URL(location.href);
+    url.searchParams.set(param, value);
+    return url.href;
+}
+
 class PeersUI {
 
     constructor() {
@@ -1392,9 +1404,7 @@ class PairDeviceDialog extends Dialog {
     }
 
     _getPairUrl() {
-        let url = new URL(location.href);
-        url.searchParams.append('pair_key', this.pairKey)
-        return url.href;
+        return zapDropInviteUrl('pair_key', this.pairKey);
     }
 
     _copyPairUrl() {
@@ -1792,9 +1802,7 @@ class PublicRoomDialog extends Dialog {
     }
 
     _getShareRoomUrl() {
-        let url = new URL(location.href);
-        url.searchParams.append('room_id', this.roomId)
-        return url.href;
+        return zapDropInviteUrl('room_id', this.roomId);
     }
 
     _copyShareRoomUrl() {

@@ -57,6 +57,7 @@ export class ZapDropSignaling extends DurableObject {
         this.signaling = new PairDropWsServer({
             heartbeat: false,
             wsFallback: false,
+            discoverIpv6Subnet: true,
             rtcConfig: {iceServers: [{urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302']}]}
         });
         this.activeConnections = 0;
@@ -64,7 +65,7 @@ export class ZapDropSignaling extends DurableObject {
     }
 
     fetch(request) {
-        const address = request.headers.get('CF-Connecting-IP') || '127.0.0.1';
+        const address = request.headers.get('CF-Connecting-IP') || '';
         const count = this.connectionsByAddress.get(address) || 0;
         if (this.activeConnections >= 400 || count >= 25) {
             return new Response('Connection limit reached', {status: 429});

@@ -1,7 +1,18 @@
 import crypto from "crypto";
+import {isIP} from "node:net";
 import parser from "ua-parser-js";
 import {animals, colors, uniqueNamesGenerator} from "unique-names-generator";
 import {cyrb53, hasher} from "./helper.js";
+
+function ipv6Network(address) {
+    const [left, right] = address.split('::');
+    const head = left ? left.split(':') : [];
+    const tail = right ? right.split(':') : [];
+    const expanded = right === undefined
+        ? head
+        : [...head, ...Array(8 - head.length - tail.length).fill('0'), ...tail];
+    return expanded.slice(0, 4).map(group => Number.parseInt(group, 16).toString(16)).join(':');
+}
 
 export default class Peer {
 
@@ -41,9 +52,11 @@ export default class Peer {
         }
 
         // remove the prefix used for IPv4-translated addresses
-        if (this.ip.substring(0,7) === "::ffff:") {
-            this.ip = this.ip.substring(7);
+        this.ip = this.ip.trim();
+        if (this.ip.toLowerCase().startsWith("::ffff:") && isIP(this.ip.slice(7)) === 4) {
+            this.ip = this.ip.slice(7);
         }
+        const addressFamily = isIP(this.ip);
 
         let ipv6_was_localized = false;
         if (this.conf.ipv6Localize && this.ip.includes(':')) {
@@ -71,6 +84,11 @@ export default class Peer {
         if (this.ip === '::1' || this.ipIsPrivate(this.ip)) {
             this.ip = '127.0.0.1';
         }
+        const network = this.conf.discoverIpv6Subnet && addressFamily === 6 && this.ip.includes(':')
+            ? ipv6Network(new URL('http://[' + this.ip + ']/').hostname.slice(1, -1))
+            : this.ip;
+        // Keep the network key separate from per-address limits and from printable room secrets.
+        this.discoveryRoom = addressFamily ? 'ip:' + hasher.hashCodeSalted(network).slice(0, 40) : null;
         this.ip = hasher.hashCodeSalted(this.ip);
     }
 
