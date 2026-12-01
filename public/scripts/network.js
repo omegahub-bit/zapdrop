@@ -133,7 +133,6 @@ class ServerConnection {
 
     _onMessage(msg) {
         msg = JSON.parse(msg);
-        if (msg.type !== 'ping') console.log('WS receive:', msg);
         switch (msg.type) {
             case 'ws-config':
                 this._setWsConfig(msg.wsConfig);
@@ -212,7 +211,6 @@ class ServerConnection {
 
     send(msg) {
         if (!this._isConnected()) return;
-        if (msg.type !== 'pong') console.log("WS send:", msg)
         this._socket.send(JSON.stringify(msg));
     }
 

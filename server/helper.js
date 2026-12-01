@@ -6,13 +6,10 @@ export const hasher = (() => {
         hashCodeSalted(salt) {
             if (!password) {
                 // password is created on first call.
-                password = randomizer.getRandomString(128);
+                password = crypto.randomBytes(32);
             }
 
-            return crypto.createHash("sha3-512")
-                .update(password)
-                .update(crypto.createHash("sha3-512").update(salt, "utf8").digest("hex"))
-                .digest("hex");
+            return crypto.createHmac("sha256", password).update(salt, "utf8").digest("hex");
         }
     }
 })()

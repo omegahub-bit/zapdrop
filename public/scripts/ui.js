@@ -435,7 +435,7 @@ class PeerUI {
             : Localization.getTranslation("peer-ui.click-to-send");
 
         this.$el.innerHTML = `
-            <label class="column center pointer" title="${title}">
+            <label class="column center pointer" title="">
                 <input type="file" multiple/>
                 <x-icon>
                     <div class="icon-wrapper" shadow="1">
@@ -457,6 +457,7 @@ class PeerUI {
                     <div class="status font-body2"></div>
                 </div>
             </label>`;
+        this.$el.querySelector('label').title = title;
 
         this.$el.querySelector('svg use').setAttribute('xlink:href', this._icon());
         this.$el.querySelector('.name').textContent = this._displayName();
@@ -1578,12 +1579,12 @@ class EditPairedDevicesDialog extends Dialog {
                 $pairedDevice.innerHTML = `
                     <div class="display-name">
                         <span class="fw">
-                            ${roomSecretsEntry.display_name}
+                            
                         </span>
                     </div>
                     <div class="device-name">
                         <span class="fw">
-                            ${roomSecretsEntry.device_name}
+                            
                         </span>
                     </div>
                     <div class="button-wrapper row fw center wrap">
@@ -1598,6 +1599,9 @@ class EditPairedDevicesDialog extends Dialog {
                         </div>
                         <button class="btn grow" type="button">${unpairString}</button>
                     </div>`
+
+                $pairedDevice.querySelector('.display-name .fw').textContent = roomSecretsEntry.display_name;
+                $pairedDevice.querySelector('.device-name .fw').textContent = roomSecretsEntry.device_name;
 
                 $pairedDevice
                     .querySelector('input[type="checkbox"]')

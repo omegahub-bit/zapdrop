@@ -23,22 +23,10 @@ export default class Peer {
         // set name
         this._setName(request);
 
-        this.requestRate = 0;
-
         this.roomSecrets = [];
         this.pairKey = null;
 
         this.publicRoomId = null;
-    }
-
-    rateLimitReached() {
-        // rate limit implementation: max 10 attempts every 10s
-        if (this.requestRate >= 10) {
-            return true;
-        }
-        this.requestRate += 1;
-        setTimeout(() => this.requestRate -= 1, 10000);
-        return false;
     }
 
     _setIP(request) {
@@ -83,6 +71,7 @@ export default class Peer {
         if (this.ip === '::1' || this.ipIsPrivate(this.ip)) {
             this.ip = '127.0.0.1';
         }
+        this.ip = hasher.hashCodeSalted(this.ip);
     }
 
     ipIsPrivate(ip) {
@@ -195,14 +184,13 @@ export default class Peer {
     }
 
     addRoomSecret(roomSecret) {
-        if (!(roomSecret in this.roomSecrets)) {
+        if (!this.roomSecrets.includes(roomSecret)) {
             this.roomSecrets.push(roomSecret);
         }
     }
 
     removeRoomSecret(roomSecret) {
-        if (roomSecret in this.roomSecrets) {
-            delete this.roomSecrets[roomSecret];
-        }
+        const index = this.roomSecrets.indexOf(roomSecret);
+        if (index !== -1) this.roomSecrets.splice(index, 1);
     }
 }
