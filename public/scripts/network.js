@@ -17,7 +17,7 @@ class ServerConnection {
         Events.on('pair-device-cancel', _ => this.send({ type: 'pair-device-cancel' }));
 
         Events.on('create-public-room', _ => this._onCreatePublicRoom());
-        Events.on('join-public-room', e => this._onJoinPublicRoom(e.detail.roomId, e.detail.createIfInvalid));
+        Events.on('join-public-room', e => this._onJoinPublicRoom(e.detail.roomId));
         Events.on('leave-public-room', _ => this._onLeavePublicRoom());
 
         Events.on('offline', _ => clearTimeout(this._reconnectTimer));
@@ -80,7 +80,11 @@ class ServerConnection {
         ws.binaryType = 'arraybuffer';
         ws.onopen = _ => this._onOpen();
         ws.onmessage = e => this._onMessage(e.data);
-        ws.onclose = _ => this._onDisconnect();
+        ws.onclose = () => {
+            if (this._socket !== ws) return;
+            this._socket = null;
+            this._onDisconnect();
+        };
         ws.onerror = e => this._onError(e);
         this._socket = ws;
     }
@@ -115,12 +119,12 @@ class ServerConnection {
         this.send({ type: 'create-public-room' });
     }
 
-    _onJoinPublicRoom(roomId, createIfInvalid) {
+    _onJoinPublicRoom(roomId) {
         if (!this._isConnected()) {
             setTimeout(() => this._onJoinPublicRoom(roomId), 1000);
             return;
         }
-        this.send({ type: 'join-public-room', publicRoomId: roomId, createIfInvalid: createIfInvalid });
+        this.send({type: 'join-public-room', publicRoomId: roomId});
     }
 
     _onLeavePublicRoom() {
@@ -283,15 +287,13 @@ class ServerConnection {
 
     _onDisconnect() {
         console.log('WS: server disconnected');
-        setTimeout(() => {
-            this._isReconnect = true;
-            Events.fire('ws-disconnected');
-            this._reconnectTimer = setTimeout(() => this._connect(), 1000);
-        }, 100); //delay for 100ms to prevent flickering on page reload
+        this._isReconnect = true;
+        Events.fire('ws-disconnected');
+        this._reconnectTimer = setTimeout(() => this._connect(), 1000);
     }
 
     _onVisibilityChange() {
-        if (window.hiddenProperty) return;
+        if (document.hidden) return;
         this._connect();
     }
 

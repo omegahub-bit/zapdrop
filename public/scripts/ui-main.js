@@ -31,7 +31,9 @@ class ThemeUI {
         let currentTheme = this.getCurrentTheme();
         if (currentTheme === 'dark') {
             this.setModeToDark();
-        } else if (currentTheme === 'light') {
+        } else if (currentTheme === 'system') {
+            this.setModeToAuto();
+        } else {
             this.setModeToLight();
         }
 
@@ -41,15 +43,24 @@ class ThemeUI {
     }
 
     getCurrentTheme() {
-        return localStorage.getItem('theme');
+        try {
+            return localStorage.getItem('theme') || this.theme || 'light';
+        } catch {
+            return this.theme || 'light';
+        }
     }
 
     setCurrentTheme(theme) {
-        localStorage.setItem('theme', theme);
+        this.theme = theme;
+        try {
+            localStorage.setItem('theme', theme);
+        } catch {
+            // The current tab can still change themes.
+        }
     }
 
     onClickAuto() {
-        if (this.getCurrentTheme()) {
+        if (this.getCurrentTheme() !== 'system') {
             this.setModeToAuto();
         } else {
             this.setModeToDark();
@@ -103,7 +114,7 @@ class ThemeUI {
         else if (this.prefersLightTheme) {
             document.body.classList.add('light-theme');
         }
-        localStorage.removeItem('theme');
+        this.setCurrentTheme('system');
 
         this.$themeAutoBtn.classList.add("selected");
         this.$themeLightBtn.classList.remove("selected");
@@ -345,7 +356,7 @@ class BackgroundCanvas {
 
     initAnimation() {
         this.baseColorNormal = '168 168 168';
-        this.baseColorShareMode = '168 168 255';
+        this.baseColorShareMode = '187 20 33';
         this.baseOpacityNormal = 0.3;
         this.baseOpacityShareMode = 0.8;
         this.speed = 0.5;

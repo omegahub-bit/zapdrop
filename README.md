@@ -18,8 +18,12 @@ O Worker entrega a interface e hospeda a sinalização via WebSocket em um Durab
 
 ## Transferência e privacidade
 
-Arquivos e textos passam pelo canal de dados WebRTC. A sinalização troca as informações necessárias para estabelecer a conexão entre os aparelhos. A hospedagem do ZapDrop mantém as salas em memória e a configuração publicada desabilita o fallback de transferência pelo WebSocket.
+Arquivos e textos passam pelo canal de dados WebRTC. A sinalização troca as informações necessárias para estabelecer a conexão entre os aparelhos. A configuração publicada desabilita o fallback de transferência pelo WebSocket. O servidor reserva o código da sala por três minutos depois da última desconexão e renova a reserva enquanto a sala estiver ativa. O Cloudflare guarda essa reserva e a chave de assinatura da identidade, para que uma reinicialização breve preserve a sala e o nome do aparelho.
 
 O STUN do Google auxilia a descoberta de rotas de rede. Se os aparelhos estiverem em redes que bloqueiam conexões diretas, a transferência pode falhar. Use a mesma rede quando isso ocorrer. Um código de sala permite que quem o conhece entre na sala enquanto ela estiver aberta.
 
 A revisão incluiu validação da origem do WebSocket, limites de conexão e de mensagens, verificação de participação na sala, tratamento de nomes como texto, validação dos metadados dos arquivos e uma política de segurança de conteúdo para a interface. A conexão WebRTC cifra os dados em trânsito. Ela não substitui a identificação da outra pessoa. Confirme o aparelho de destino antes de enviar arquivos.
+
+## Diagnóstico da sinalização
+
+Os logs do Worker podem mostrar a inicialização da instância, a abertura e o fechamento do WebSocket e os códigos de fechamento. O registro de invocações HTTP fica desativado. O app não inclui IPs, códigos de sala, identificadores ou tokens nos eventos de diagnóstico.

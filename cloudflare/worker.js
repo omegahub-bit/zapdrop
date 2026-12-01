@@ -1,4 +1,5 @@
 import {Buffer} from 'node:buffer';
+import {createHmac, randomBytes} from 'node:crypto';
 import {DurableObject} from 'cloudflare:workers';
 import PairDropWsServer from '../server/ws-server.js';
 
@@ -51,10 +52,35 @@ export default {
     }
 };
 
+function publicRoomReservations(kv) {
+    const prefix = 'public-room:';
+    return {
+        get: code => kv.get(prefix + code),
+        set: (code, expiresAt) => kv.put(prefix + code, expiresAt),
+        delete: code => kv.delete(prefix + code),
+        *entries() {
+            for (const [key, value] of kv.list({prefix})) {
+                yield [key.slice(prefix.length), value];
+            }
+        }
+    };
+}
+
 export class ZapDropSignaling extends DurableObject {
     constructor(ctx, env) {
         super(ctx, env);
+        const kv = ctx.storage.kv;
+        let signingKey = kv.get('peer-signing-key');
+        if (!signingKey) {
+            signingKey = randomBytes(32).toString('hex');
+            kv.put('peer-signing-key', signingKey);
+        }
+        const key = Buffer.from(signingKey, 'hex');
+        this.nextRoomAlarm = 0;
         this.signaling = new PairDropWsServer({
+            signPeerId: id => createHmac('sha256', key).update(id).digest('hex'),
+            publicRoomReservations: publicRoomReservations(kv),
+            onPublicRoomActive: () => this.scheduleRoomMaintenance(),
             heartbeat: false,
             wsFallback: false,
             discoverIpv6Subnet: true,
@@ -62,6 +88,23 @@ export class ZapDropSignaling extends DurableObject {
         });
         this.activeConnections = 0;
         this.connectionsByAddress = new Map();
+        console.info('ZapDrop signaling started');
+    }
+
+    async scheduleRoomMaintenance() {
+        if (this.nextRoomAlarm > Date.now()) return;
+        this.nextRoomAlarm = Date.now() + 60000;
+        try {
+            await this.ctx.storage.setAlarm(this.nextRoomAlarm);
+        } catch {
+            this.nextRoomAlarm = 0;
+            console.warn('ZapDrop room maintenance could not be scheduled');
+        }
+    }
+
+    async alarm() {
+        this.nextRoomAlarm = 0;
+        if (this.signaling.maintainPublicRoomReservations()) await this.scheduleRoomMaintenance();
     }
 
     fetch(request) {
@@ -84,8 +127,15 @@ export class ZapDropSignaling extends DurableObject {
             if (remaining) this.connectionsByAddress.set(address, remaining);
             else this.connectionsByAddress.delete(address);
         };
-        server.addEventListener('close', release);
-        server.addEventListener('error', release);
+        console.info('ZapDrop websocket opened', {active: this.activeConnections});
+        server.addEventListener('close', ({code}) => {
+            release();
+            console.info('ZapDrop websocket closed', {code, active: this.activeConnections});
+        });
+        server.addEventListener('error', () => {
+            release();
+            console.warn('ZapDrop websocket error');
+        });
 
         this.signaling.connect({
             get readyState() {
