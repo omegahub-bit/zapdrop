@@ -86,18 +86,40 @@ class PersistentStorage {
 
     static get(key) {
         return new Promise((resolve, reject) => {
-            const DBOpenRequest = window.indexedDB.open('zapdrop_store');
+            if (!('indexedDB' in window)) {
+                reject(new Error('IndexedDB unavailable'));
+                return;
+            }
+            let DBOpenRequest;
+            try {
+                DBOpenRequest = window.indexedDB.open('zapdrop_store');
+            } catch (e) {
+                reject(e);
+                return;
+            }
             DBOpenRequest.onsuccess = e => {
-                const db = e.target.result;
-                const transaction = db.transaction('keyval', 'readonly');
-                const objectStore = transaction.objectStore('keyval');
-                const objectStoreRequest = objectStore.get(key);
-                objectStoreRequest.onsuccess = _ => {
-                    console.log(`Request successful. Retrieved key-pair: ${key} - ${objectStoreRequest.result}`);
-                    resolve(objectStoreRequest.result);
+                try {
+                    const db = e.target.result;
+                    if (!db.objectStoreNames.contains('keyval')) {
+                        resolve(undefined);
+                        return;
+                    }
+                    const transaction = db.transaction('keyval', 'readonly');
+                    const objectStore = transaction.objectStore('keyval');
+                    const objectStoreRequest = objectStore.get(key);
+                    objectStoreRequest.onsuccess = _ => {
+                        console.log(`Request successful. Retrieved key-pair: ${key} - ${objectStoreRequest.result}`);
+                        resolve(objectStoreRequest.result);
+                    }
+                    objectStoreRequest.onerror = err => reject(err);
+                } catch (err) {
+                    reject(err);
                 }
             }
             DBOpenRequest.onerror = e => {
+                reject(e);
+            }
+            DBOpenRequest.onblocked = e => {
                 reject(e);
             }
         });
@@ -163,17 +185,39 @@ class PersistentStorage {
 
     static getAllRoomSecretEntries() {
         return new Promise((resolve, reject) => {
-            const DBOpenRequest = window.indexedDB.open('zapdrop_store');
+            if (!('indexedDB' in window)) {
+                reject(new Error('IndexedDB unavailable'));
+                return;
+            }
+            let DBOpenRequest;
+            try {
+                DBOpenRequest = window.indexedDB.open('zapdrop_store');
+            } catch (e) {
+                reject(e);
+                return;
+            }
             DBOpenRequest.onsuccess = (e) => {
-                const db = e.target.result;
-                const transaction = db.transaction('room_secrets', 'readonly');
-                const objectStore = transaction.objectStore('room_secrets');
-                const objectStoreRequest = objectStore.getAll();
-                objectStoreRequest.onsuccess = e => {
-                    resolve(e.target.result);
+                try {
+                    const db = e.target.result;
+                    if (!db.objectStoreNames.contains('room_secrets')) {
+                        resolve([]);
+                        return;
+                    }
+                    const transaction = db.transaction('room_secrets', 'readonly');
+                    const objectStore = transaction.objectStore('room_secrets');
+                    const objectStoreRequest = objectStore.getAll();
+                    objectStoreRequest.onsuccess = e => {
+                        resolve(e.target.result);
+                    };
+                    objectStoreRequest.onerror = e => reject(e);
+                } catch (err) {
+                    reject(err);
                 }
             }
             DBOpenRequest.onerror = (e) => {
+                reject(e);
+            }
+            DBOpenRequest.onblocked = (e) => {
                 reject(e);
             }
         });

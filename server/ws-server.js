@@ -54,7 +54,8 @@ export default class PairDropWsServer {
             sender.messageWindow = now;
             sender.messageCount = 0;
         }
-        if (++sender.messageCount > 160) {
+        const maxMessages = this._conf.wsFallback ? 2000 : 160;
+        if (++sender.messageCount > maxMessages) {
             this._disconnect(sender);
             return;
         }

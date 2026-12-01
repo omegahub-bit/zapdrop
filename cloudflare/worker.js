@@ -82,7 +82,7 @@ export class ZapDropSignaling extends DurableObject {
             publicRoomReservations: publicRoomReservations(kv),
             onPublicRoomActive: () => this.scheduleRoomMaintenance(),
             heartbeat: {intervalMs: 15000, timeoutMs: 45000},
-            wsFallback: false,
+            wsFallback: true,
             discoverIpv6Subnet: true,
             rtcConfig: {iceServers: [{urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302']}]}
         });
@@ -144,7 +144,7 @@ export class ZapDropSignaling extends DurableObject {
             on(event, handle) {
                 if (event === 'message') {
                     server.addEventListener(event, ({data}) => {
-                        if (typeof data !== 'string' || Buffer.byteLength(data) > 24 * 1024) {
+                        if (typeof data !== 'string' || Buffer.byteLength(data) > 512 * 1024) {
                             server.close(1009, 'Invalid message size');
                             return;
                         }

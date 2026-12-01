@@ -770,16 +770,64 @@ class Peer {
 
 class RTCPeer extends Peer {
 
-    constructor(serverConnection, isCaller, peerId, roomType, roomId, rtcConfig) {
+    constructor(serverConnection, isCaller, peerId, roomType, roomId, rtcConfig, wsFallback = false) {
         super(serverConnection, isCaller, peerId, roomType, roomId);
 
         this.rtcSupported = true;
         this.rtcConfig = rtcConfig;
+        this._wsFallback = !!wsFallback;
+        this._fallbackTimer = null;
+        this._fallbackTriggered = false;
         this._pendingIce = [];
         this._diagnose = new URLSearchParams(location.search).get('zapdrop-test') === '1';
 
+        this._scheduleFallback();
         if (!this._isCaller) return; // we will listen for a caller
         this._connect();
+    }
+
+    _scheduleFallback() {
+        if (!this._wsFallback || this._fallbackTriggered || this._isConnected()) return;
+        this._clearFallbackTimer();
+        const delayMs = this._isCaller ? 5500 : 6500;
+        this._fallbackTimer = setTimeout(() => this._triggerFallback(), delayMs);
+    }
+
+    _clearFallbackTimer() {
+        if (this._fallbackTimer) {
+            clearTimeout(this._fallbackTimer);
+            this._fallbackTimer = null;
+        }
+    }
+
+    _triggerFallback() {
+        if (!this._wsFallback || this._fallbackTriggered || this._isConnected()) return;
+        this._fallbackTriggered = true;
+        this._clearFallbackTimer();
+        console.log('RTC: falling back to WebSocket relay for peer', this._peerId);
+        Events.fire('rtc-fallback', {peerId: this._peerId});
+    }
+
+    destroyForFallback() {
+        this._clearFallbackTimer();
+        this._fallbackTriggered = true;
+        if (this._channel) {
+            this._channel.onopen = null;
+            this._channel.onclose = null;
+            this._channel.onerror = null;
+            this._channel.onmessage = null;
+            try { this._channel.close(); } catch {}
+            this._channel = null;
+        }
+        if (this._conn) {
+            this._conn.ondatachannel = null;
+            this._conn.onicecandidate = null;
+            this._conn.onicecandidateerror = null;
+            this._conn.onconnectionstatechange = null;
+            this._conn.oniceconnectionstatechange = null;
+            try { this._conn.close(); } catch {}
+            this._conn = null;
+        }
     }
 
     _connect() {
@@ -873,6 +921,7 @@ class RTCPeer extends Peer {
             if (!connectionHash) return;
             channel.onopen = null;
             connection.removeEventListener('signalingstatechange', finalize);
+            this._clearFallbackTimer();
             if (!this._lifecycleBound) {
                 this._lifecycleBound = true;
                 Events.on('beforeunload', event => this._onBeforeUnload(event));
@@ -917,6 +966,7 @@ class RTCPeer extends Peer {
     }
 
     _disconnect() {
+        this._clearFallbackTimer();
         if (this._conn && this._channel) {
             this._channel.onclose = null;
             this._channel.close();
@@ -938,6 +988,10 @@ class RTCPeer extends Peer {
                 this._onError('rtc connection disconnected');
                 break;
             case 'failed':
+                if (this._wsFallback && !this._isConnected()) {
+                    this._triggerFallback();
+                    return;
+                }
                 Events.fire('peer-disconnected', this._peerId);
                 this._onError('rtc connection failed');
                 break;
@@ -947,6 +1001,10 @@ class RTCPeer extends Peer {
     _onIceConnectionStateChange() {
         switch (this._conn.iceConnectionState) {
             case 'failed':
+                if (this._wsFallback && !this._isConnected()) {
+                    this._triggerFallback();
+                    return;
+                }
                 this._onError('ICE Gathering failed');
                 break;
             default:
@@ -1001,6 +1059,7 @@ class WSPeer extends Peer {
         super(serverConnection, isCaller, peerId, roomType, roomId);
 
         this.rtcSupported = false;
+        this._connected = false;
 
         if (!this._isCaller) return; // we will listen for a caller
         this._sendSignal();
@@ -1025,8 +1084,12 @@ class WSPeer extends Peer {
     }
 
     onServerMessage(message) {
+        if (typeof message.connected !== 'boolean') return;
         this._peerId = message.sender.id;
-        Events.fire('peer-connected', {peerId: message.sender.id, connectionHash: this.getConnectionHash()})
+        if (!this._connected) {
+            this._connected = true;
+            Events.fire('peer-connected', {peerId: message.sender.id, connectionHash: this.getConnectionHash()});
+        }
         if (message.connected) return;
         this._sendSignal(true);
     }
@@ -1067,14 +1130,37 @@ class PeersManager {
         Events.on('ws-disconnected', _ => this._onWsDisconnected());
         Events.on('ws-relay', e => this._onWsRelay(e.detail));
         Events.on('ws-config', e => this._onWsConfig(e.detail));
+        Events.on('rtc-fallback', e => this._fallbackToWsPeer(e.detail.peerId, true));
     }
 
     _onWsConfig(wsConfig) {
         this._wsConfig = wsConfig;
     }
 
+    _fallbackToWsPeer(peerId, initiateSignal = true) {
+        if (!this._wsConfig?.wsFallback) return null;
+        const oldPeer = this.peers[peerId];
+        if (!oldPeer || !(oldPeer instanceof RTCPeer) || oldPeer._isConnected()) return null;
+        const roomEntries = Object.entries(oldPeer._roomIds || {});
+        if (!roomEntries.length) return null;
+
+        oldPeer.destroyForFallback();
+        const [firstRoomType, firstRoomId] = roomEntries[0];
+        const wsPeer = new WSPeer(this._server, initiateSignal, peerId, firstRoomType, firstRoomId);
+        for (const [roomType, roomId] of roomEntries.slice(1)) {
+            wsPeer._updateRoomIds(roomType, roomId);
+        }
+        this.peers[peerId] = wsPeer;
+        return wsPeer;
+    }
+
     _onMessage(message) {
         const peerId = message.sender.id;
+        if (this._wsConfig?.wsFallback && typeof message.connected === 'boolean' && this.peers[peerId] instanceof RTCPeer) {
+            const wsPeer = this._fallbackToWsPeer(peerId, false);
+            wsPeer?.onServerMessage(message);
+            return;
+        }
         this.peers[peerId]?.onServerMessage(message);
     }
 
@@ -1106,7 +1192,7 @@ class PeersManager {
         }
 
         if (window.isRtcSupported && rtcSupported) {
-            this.peers[peerId] = new RTCPeer(this._server, isCaller, peerId, roomType, roomId, this._wsConfig.rtcConfig);
+            this.peers[peerId] = new RTCPeer(this._server, isCaller, peerId, roomType, roomId, this._wsConfig.rtcConfig, this._wsConfig.wsFallback);
         }
         else if (this._wsConfig.wsFallback) {
             this.peers[peerId] = new WSPeer(this._server, isCaller, peerId, roomType, roomId);
@@ -1132,7 +1218,7 @@ class PeersManager {
 
         const messageJSON = JSON.parse(message);
         if (messageJSON.type === 'ws-chunk') message = base64ToArrayBuffer(messageJSON.chunk);
-        this.peers[messageJSON.sender.id]._onMessage(message);
+        this.peers[messageJSON.sender.id]?._onMessage(message);
     }
 
     _onRespondToFileTransferRequest(detail) {
