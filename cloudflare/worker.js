@@ -57,7 +57,7 @@ export class ZapDropSignaling extends DurableObject {
         this.signaling = new PairDropWsServer({
             heartbeat: false,
             wsFallback: false,
-            rtcConfig: {iceServers: [{urls: 'stun:stun.l.google.com:19302'}]}
+            rtcConfig: {iceServers: [{urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302']}]}
         });
         this.activeConnections = 0;
         this.connectionsByAddress = new Map();
