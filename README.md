@@ -22,4 +22,4 @@ Arquivos e textos passam pelo canal de dados WebRTC. A sinalização troca as in
 
 O STUN do Google auxilia a descoberta de rotas de rede. Se os aparelhos estiverem em redes que bloqueiam conexões diretas, a transferência pode falhar. Use a mesma rede quando isso ocorrer. Um código de sala permite que quem o conhece entre na sala enquanto ela estiver aberta.
 
-A revisão incluiu validação da origem do WebSocket, limites de conexão e de mensagens, verificação de participação na sala, tratamento de nomes como texto e uma política de segurança de conteúdo para a interface. A conexão WebRTC cifra os dados em trânsito. Ela não substitui a identificação da outra pessoa. Confirme o aparelho de destino antes de enviar arquivos.
+A revisão incluiu validação da origem do WebSocket, limites de conexão e de mensagens, verificação de participação na sala, tratamento de nomes como texto, validação dos metadados dos arquivos e uma política de segurança de conteúdo para a interface. A conexão WebRTC cifra os dados em trânsito. Ela não substitui a identificação da outra pessoa. Confirme o aparelho de destino antes de enviar arquivos.
