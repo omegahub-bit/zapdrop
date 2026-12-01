@@ -133,7 +133,6 @@ class ServerConnection {
 
     _onMessage(msg) {
         msg = JSON.parse(msg);
-        if (msg.type !== 'ping') console.log('WS receive:', msg);
         switch (msg.type) {
             case 'ws-config':
                 this._setWsConfig(msg.wsConfig);
@@ -212,7 +211,6 @@ class ServerConnection {
 
     send(msg) {
         if (!this._isConnected()) return;
-        if (msg.type !== 'pong') console.log("WS send:", msg)
         this._socket.send(JSON.stringify(msg));
     }
 
@@ -434,6 +432,7 @@ class Peer {
     }
 
     async requestFileTransfer(files) {
+        if (!files.length) return;
         let header = [];
         let totalSize = 0;
         let imagesOnly = true
@@ -558,7 +557,22 @@ class Peer {
     }
 
     _onFilesTransferRequest(request) {
-        if (this._requestPending) {
+        const {header, totalSize, thumbnailDataUrl} = request;
+        const validHeader = Array.isArray(header) && header.length > 0 && header.length <= 500 &&
+            header.every(file => file && typeof file.name === 'string' && file.name.length <= 512 &&
+                typeof file.mime === 'string' && file.mime.length <= 128 &&
+                Number.isSafeInteger(file.size) && file.size >= 0);
+        if (!validHeader || !Number.isSafeInteger(totalSize) ||
+            totalSize !== header.reduce((sum, file) => sum + file.size, 0)) {
+            this.sendJSON({type: 'files-transfer-response', accepted: false});
+            return;
+        }
+        if (typeof thumbnailDataUrl !== 'string' || thumbnailDataUrl.length > 400000 ||
+            !/^data:image\/(?:jpeg|png|webp);base64,/.test(thumbnailDataUrl)) {
+            request.thumbnailDataUrl = '';
+        }
+
+        if (this._requestPending || this._requestAccepted) {
             // Only accept one request at a time per peer
             this.sendJSON({type: 'files-transfer-response', accepted: false});
             return;
@@ -598,6 +612,11 @@ class Peer {
 
     _onFileHeader(header) {
         if (this._requestAccepted && this._requestAccepted.header.length) {
+            const expected = this._requestAccepted.header[0];
+            if (header.name !== expected.name || header.size !== expected.size || header.mime !== expected.mime) {
+                this._abortTransfer();
+                return;
+            }
             this._lastProgress = 0;
             this._digester = new FileDigester({size: header.size, name: header.name, mime: header.mime},
                 this._requestAccepted.totalSize,
@@ -613,12 +632,17 @@ class Peer {
         this._filesReceived = [];
         this._requestAccepted = null;
         this._digester = null;
+        this._busy = false;
         throw new Error("Received files differ from requested files. Abort!");
     }
 
     _onChunkReceived(chunk) {
         if(!this._digester || !(chunk.byteLength || chunk.size)) return;
 
+        if (this._digester._bytesReceived + (chunk.byteLength || chunk.size) > this._digester._size) {
+            this._abortTransfer();
+            return;
+        }
         this._digester.unchunk(chunk);
         const progress = this._digester.progress;
 
@@ -811,13 +835,6 @@ class RTCPeer extends Peer {
         Events.on('beforeunload', e => this._onBeforeUnload(e));
         Events.on('pagehide', _ => this._onPageHide());
         Events.fire('peer-connected', {peerId: this._peerId, connectionHash: this.getConnectionHash()});
-    }
-
-    _onMessage(message) {
-        if (typeof message === 'string') {
-            console.log('RTC:', JSON.parse(message));
-        }
-        super._onMessage(message);
     }
 
     getConnectionHash() {

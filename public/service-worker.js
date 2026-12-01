@@ -1,5 +1,5 @@
-const cacheVersion = 'v1.11.3';
-const cacheTitle = `pairdrop-cache-${cacheVersion}`;
+const cacheVersion = 'v1.11.3-zapdrop.1';
+const cacheTitle = `zapdrop-cache-${cacheVersion}`;
 const relativePathsToCache = [
     './',
     'index.html',
@@ -215,7 +215,7 @@ self.addEventListener('activate', evt => {
             .then(cacheNames => {
                 return Promise.all(
                     cacheNames.map(cacheName => {
-                        if (cacheName !== cacheTitle) {
+                        if (cacheName.startsWith('zapdrop-cache-') && cacheName !== cacheTitle) {
                             console.log("Delete cache:", cacheName);
                             return caches.delete(cacheName);
                         }
@@ -244,7 +244,7 @@ const evaluateRequestData = function (request) {
                 });
             }
 
-            const DBOpenRequest = indexedDB.open('pairdrop_store');
+            const DBOpenRequest = indexedDB.open('zapdrop_store');
             DBOpenRequest.onsuccess = e => {
                 const db = e.target.result;
                 for (let i = 0; i < fileObjects.length; i++) {

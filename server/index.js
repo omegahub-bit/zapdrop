@@ -1,5 +1,6 @@
 import {spawn} from "child_process";
 import fs from "fs";
+import {WebSocketServer} from "ws";
 
 import PairDropServer from "./server.js";
 import PairDropWsServer from "./ws-server.js";
@@ -178,7 +179,9 @@ const pairDropServer = new PairDropServer(conf);
 
 if (!conf.signalingServer) {
     // Start websocket server if SIGNALING_SERVER is not set
-    new PairDropWsServer(pairDropServer.server, conf);
+    const signaling = new PairDropWsServer(conf);
+    const wss = new WebSocketServer({server: pairDropServer.server, maxPayload: (conf.wsFallback ? 512 : 24) * 1024});
+    wss.on('connection', (socket, request) => signaling.connect(socket, request));
 } else {
     console.log("This instance does not include a signaling server. Clients on this instance connect to the following signaling server:", conf.signalingServer);
 }
