@@ -12,7 +12,7 @@ export default class PairDropWsServer {
 
         this._rooms = Object.create(null);
         this._roomSecrets = Object.create(null);
-        this._keepAliveTimers = Object.create(null);
+        this._keepAliveTimers = new Map();
         this._joinAttempts = new Map();
         this._publicRoomReservations = conf.publicRoomReservations || new Map();
     }
@@ -67,6 +67,7 @@ export default class PairDropWsServer {
         }
 
         if (!message || typeof message !== 'object' || Array.isArray(message)) return;
+        this._setKeepAliveTimerToNow(sender);
 
         switch (message.type) {
             case 'disconnect':
@@ -194,7 +195,7 @@ export default class PairDropWsServer {
         sender.pairKey = null;
 
         this._cancelKeepAlive(sender);
-        delete this._keepAliveTimers[sender.id];
+        this._keepAliveTimers.delete(sender);
 
         this._leaveIpRoom(sender, true);
         this._leaveAllSecretRooms(sender, true);
@@ -407,7 +408,12 @@ export default class PairDropWsServer {
         // roomType: 'ip', 'secret' or 'public-id'
         if (this._rooms[roomId] && this._rooms[roomId][peer.id]) {
             // ensures that otherPeers never receive `peer-left` after `peer-joined` on reconnect.
-            this._leaveRoom(this._rooms[roomId][peer.id], roomType, roomId);
+            const existingPeer = this._rooms[roomId][peer.id];
+            if (existingPeer !== peer) {
+                this._disconnect(existingPeer);
+            } else {
+                this._leaveRoom(existingPeer, roomType, roomId);
+            }
         }
 
         // if room doesn't exist, create it
@@ -534,36 +540,44 @@ export default class PairDropWsServer {
     }
 
     _keepAlive(peer) {
+        if (peer.closed) return;
         this._cancelKeepAlive(peer);
-        let timeout = 1000;
+        const heartbeat = this._conf.heartbeat;
+        const intervalMs = typeof heartbeat === 'object' && heartbeat.intervalMs > 0 ? heartbeat.intervalMs : 1000;
+        const timeoutMs = typeof heartbeat === 'object' && heartbeat.timeoutMs > 0 ? heartbeat.timeoutMs : 5 * intervalMs;
 
-        if (!this._keepAliveTimers[peer.id]) {
-            this._keepAliveTimers[peer.id] = {
+        let state = this._keepAliveTimers.get(peer);
+        if (!state) {
+            state = {
                 timer: 0,
                 lastBeat: Date.now()
             };
+            this._keepAliveTimers.set(peer, state);
         }
 
-        if (Date.now() - this._keepAliveTimers[peer.id].lastBeat > 5 * timeout) {
-            // Disconnect peer if unresponsive for 10s
+        if (Date.now() - state.lastBeat > timeoutMs) {
+            // Disconnect peer if unresponsive
             this._disconnect(peer);
             return;
         }
 
         this._send(peer, { type: 'ping' });
 
-        this._keepAliveTimers[peer.id].timer = setTimeout(() => this._keepAlive(peer), timeout);
+        state.timer = setTimeout(() => this._keepAlive(peer), intervalMs);
     }
 
     _cancelKeepAlive(peer) {
-        if (this._keepAliveTimers[peer.id]?.timer) {
-            clearTimeout(this._keepAliveTimers[peer.id].timer);
+        const state = this._keepAliveTimers.get(peer);
+        if (state?.timer) {
+            clearTimeout(state.timer);
+            state.timer = 0;
         }
     }
 
     _setKeepAliveTimerToNow(peer) {
-        if (this._keepAliveTimers[peer.id]?.lastBeat) {
-            this._keepAliveTimers[peer.id].lastBeat = Date.now();
+        const state = this._keepAliveTimers.get(peer);
+        if (state) {
+            state.lastBeat = Date.now();
         }
     }
 }

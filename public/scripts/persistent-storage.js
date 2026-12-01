@@ -4,7 +4,15 @@ class PersistentStorage {
             PersistentStorage.logBrowserNotCapable();
             return;
         }
-        const DBOpenRequest = window.indexedDB.open('zapdrop_store', 5);
+        let DBOpenRequest;
+        try {
+            DBOpenRequest = window.indexedDB.open('zapdrop_store', 5);
+        } catch (e) {
+            PersistentStorage.logBrowserNotCapable();
+            console.log('Error initializing database: ');
+            console.log(e);
+            return;
+        }
         DBOpenRequest.onerror = e => {
             PersistentStorage.logBrowserNotCapable();
             console.log('Error initializing database: ');

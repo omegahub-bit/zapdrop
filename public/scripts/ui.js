@@ -1757,6 +1757,23 @@ class PublicRoomDialog extends Dialog {
         Events.fire('create-public-room');
     }
 
+    _getStoredPublicRoomId() {
+        try {
+            return sessionStorage.getItem('public_room_id') || this.roomId || null;
+        } catch {
+            return this.roomId || null;
+        }
+    }
+
+    _setStoredPublicRoomId(roomId) {
+        try {
+            if (roomId) sessionStorage.setItem('public_room_id', roomId);
+            else sessionStorage.removeItem('public_room_id');
+        } catch {
+            // Keep room state in memory when sessionStorage is unavailable.
+        }
+    }
+
     _onPublicRoomCreated(roomId) {
         this.roomId = roomId;
 
@@ -1764,7 +1781,7 @@ class PublicRoomDialog extends Dialog {
 
         this.show();
 
-        sessionStorage.setItem('public_room_id', roomId);
+        this._setStoredPublicRoomId(roomId);
     }
 
     _setKeyAndQrCode() {
@@ -1814,7 +1831,7 @@ class PublicRoomDialog extends Dialog {
     }
 
     _onWsConnected() {
-        let roomId = sessionStorage.getItem('public_room_id');
+        let roomId = this._getStoredPublicRoomId();
 
         if (!roomId) return;
 
@@ -1854,7 +1871,7 @@ class PublicRoomDialog extends Dialog {
     _confirmPublicRoom(roomId, hasOtherPeers) {
         if (!roomId || (roomId !== this.roomId && roomId !== this.roomIdJoin)) return;
 
-        sessionStorage.setItem('public_room_id', roomId);
+        this._setStoredPublicRoomId(roomId);
         if (this.roomIdJoin === roomId) {
             this.roomId = roomId;
             this.roomIdJoin = null;
@@ -1864,7 +1881,7 @@ class PublicRoomDialog extends Dialog {
     }
 
     _onPublicRoomIdInvalid(roomId) {
-        if (roomId === this.roomId || roomId === sessionStorage.getItem('public_room_id')) {
+        if (roomId === this.roomId || roomId === this._getStoredPublicRoomId()) {
             this._cleanUp();
         } else if (roomId === this.roomIdJoin) {
             this.roomIdJoin = null;
@@ -1897,7 +1914,7 @@ class PublicRoomDialog extends Dialog {
         this.roomId = null;
         this.roomIdJoin = null;
         this.inputKeyContainer._cleanUp();
-        sessionStorage.removeItem('public_room_id');
+        this._setStoredPublicRoomId(null);
         this.$footerBadgePublicRoomDevices.setAttribute('hidden', true);
         Events.fire('evaluate-footer-badges');
     }
@@ -2191,9 +2208,7 @@ class ShareTextDialog extends Dialog {
         this.$approveMsgBtn.addEventListener('click', _ => this._approveShareText());
 
         // Only show this per default if user sets checkmark
-        this.$checkbox.checked = localStorage.getItem('approve-share-text')
-            ? ShareTextDialog.isApproveShareTextSet()
-            : false;
+        this.$checkbox.checked = ShareTextDialog.isApproveShareTextSet();
 
         this._setCheckboxValueToLocalStorage();
 
@@ -2204,11 +2219,20 @@ class ShareTextDialog extends Dialog {
     }
 
     static isApproveShareTextSet() {
-        return localStorage.getItem('approve-share-text') === "true";
+        try {
+            return localStorage.getItem('approve-share-text') === "true";
+        } catch {
+            return !!ShareTextDialog._approveShareText;
+        }
     }
 
     _setCheckboxValueToLocalStorage() {
-        localStorage.setItem('approve-share-text', this.$checkbox.checked ? "true" : "false");
+        ShareTextDialog._approveShareText = this.$checkbox.checked;
+        try {
+            localStorage.setItem('approve-share-text', this.$checkbox.checked ? "true" : "false");
+        } catch {
+            // Keep preference in memory when third-party storage is blocked.
+        }
     }
 
     _onKeyDown(e) {
@@ -2674,7 +2698,7 @@ class WebShareTargetUI {
             }
         }
         else if (shareTargetType === "files") {
-            let openRequest = window.indexedDB.open('pairdrop_store')
+            let openRequest = window.indexedDB.open('zapdrop_store')
             openRequest.onsuccess = e => {
                 const db = e.target.result;
                 const tx = db.transaction('share_target_files', 'readwrite');

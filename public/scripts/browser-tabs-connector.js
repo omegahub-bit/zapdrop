@@ -2,13 +2,22 @@ class BrowserTabsConnector {
     constructor() {
         if (!('BroadcastChannel' in window)) return;
 
-        this.bc = new BroadcastChannel('pairdrop');
-        this.bc.addEventListener('message', e => this._onMessage(e));
-        Events.on('broadcast-send', e => this._broadcastSend(e.detail));
+        try {
+            this.bc = new BroadcastChannel('pairdrop');
+            this.bc.addEventListener('message', e => this._onMessage(e));
+            Events.on('broadcast-send', e => this._broadcastSend(e.detail));
+        } catch {
+            this.bc = null;
+        }
     }
 
     _broadcastSend(message) {
-        this.bc.postMessage(message);
+        if (!this.bc) return;
+        try {
+            this.bc.postMessage(message);
+        } catch {
+            // BroadcastChannel may be unavailable in restricted contexts.
+        }
     }
 
     _onMessage(e) {
@@ -20,43 +29,66 @@ class BrowserTabsConnector {
         }
     }
 
-    static peerIsSameBrowser(peerId) {
-        let peerIdsBrowser = JSON.parse(localStorage.getItem('peer_ids_browser'));
-        return peerIdsBrowser
-            ? peerIdsBrowser.indexOf(peerId) !== -1
-            : false;
+    static _readPeerIds() {
+        try {
+            const parsed = JSON.parse(localStorage.getItem('peer_ids_browser'));
+            return Array.isArray(parsed) ? parsed : [];
+        } catch {
+            return Array.isArray(BrowserTabsConnector._memoryPeerIds) ? BrowserTabsConnector._memoryPeerIds : [];
+        }
     }
 
-    static async addPeerIdToLocalStorage() {
-        const peerId = sessionStorage.getItem('peer_id');
+    static _writePeerIds(peerIds) {
+        BrowserTabsConnector._memoryPeerIds = peerIds;
+        try {
+            localStorage.setItem('peer_ids_browser', JSON.stringify(peerIds));
+        } catch {
+            // Fall back to in-memory tracking when third-party storage is blocked.
+        }
+    }
+
+    static _readSessionPeerId(fallbackPeerId = null) {
+        try {
+            return sessionStorage.getItem('peer_id') || fallbackPeerId || BrowserTabsConnector._memoryPeerId || null;
+        } catch {
+            return fallbackPeerId || BrowserTabsConnector._memoryPeerId || null;
+        }
+    }
+
+    static peerIsSameBrowser(peerId) {
+        const peerIdsBrowser = BrowserTabsConnector._readPeerIds();
+        return peerIdsBrowser.indexOf(peerId) !== -1;
+    }
+
+    static async addPeerIdToLocalStorage(fallbackPeerId = null) {
+        const peerId = BrowserTabsConnector._readSessionPeerId(fallbackPeerId);
         if (!peerId) return false;
+        BrowserTabsConnector._memoryPeerId = peerId;
 
-        let peerIdsBrowser = [];
-        let peerIdsBrowserOld = JSON.parse(localStorage.getItem('peer_ids_browser'));
-
-        if (peerIdsBrowserOld) peerIdsBrowser.push(...peerIdsBrowserOld);
-        peerIdsBrowser.push(peerId);
-        peerIdsBrowser = peerIdsBrowser.filter(onlyUnique);
-        localStorage.setItem('peer_ids_browser', JSON.stringify(peerIdsBrowser));
+        let peerIdsBrowser = [...BrowserTabsConnector._readPeerIds(), peerId].filter(onlyUnique);
+        BrowserTabsConnector._writePeerIds(peerIdsBrowser);
 
         return peerIdsBrowser;
     }
 
     static async removePeerIdFromLocalStorage(peerId) {
-        let peerIdsBrowser = JSON.parse(localStorage.getItem('peer_ids_browser'));
+        if (!peerId) return peerId;
+        const peerIdsBrowser = [...BrowserTabsConnector._readPeerIds()];
         const index = peerIdsBrowser.indexOf(peerId);
-        peerIdsBrowser.splice(index, 1);
-        localStorage.setItem('peer_ids_browser', JSON.stringify(peerIdsBrowser));
+        if (index !== -1) {
+            peerIdsBrowser.splice(index, 1);
+            BrowserTabsConnector._writePeerIds(peerIdsBrowser);
+        }
         return peerId;
     }
 
 
-    static async removeOtherPeerIdsFromLocalStorage() {
-        const peerId = sessionStorage.getItem('peer_id');
+    static async removeOtherPeerIdsFromLocalStorage(fallbackPeerId = null) {
+        const peerId = BrowserTabsConnector._readSessionPeerId(fallbackPeerId);
         if (!peerId) return false;
 
         let peerIdsBrowser = [peerId];
-        localStorage.setItem('peer_ids_browser', JSON.stringify(peerIdsBrowser));
+        BrowserTabsConnector._writePeerIds(peerIdsBrowser);
         return peerIdsBrowser;
     }
 }

@@ -81,7 +81,7 @@ export class ZapDropSignaling extends DurableObject {
             signPeerId: id => createHmac('sha256', key).update(id).digest('hex'),
             publicRoomReservations: publicRoomReservations(kv),
             onPublicRoomActive: () => this.scheduleRoomMaintenance(),
-            heartbeat: false,
+            heartbeat: {intervalMs: 15000, timeoutMs: 45000},
             wsFallback: false,
             discoverIpv6Subnet: true,
             rtcConfig: {iceServers: [{urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302']}]}

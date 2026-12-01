@@ -223,13 +223,20 @@ class ServerConnection {
     }
 
     _onDisplayName(msg) {
+        this._peerId = msg.peerId;
+        this._peerIdHash = msg.peerIdHash;
         // Add peerId and peerIdHash to sessionStorage to authenticate as the same device on page reload
-        sessionStorage.setItem('peer_id', msg.peerId);
-        sessionStorage.setItem('peer_id_hash', msg.peerIdHash);
+        try {
+            sessionStorage.setItem('peer_id', msg.peerId);
+            sessionStorage.setItem('peer_id_hash', msg.peerIdHash);
+        } catch {
+            // Keep peer identity in memory when third-party storage is restricted.
+        }
 
         // Add peerId to localStorage to mark it for other PairDrop tabs on the same browser
         BrowserTabsConnector
-            .addPeerIdToLocalStorage()
+            .addPeerIdToLocalStorage(msg.peerId)
+            .catch(() => [msg.peerId])
             .then(peerId => {
                 if (!peerId) return;
                 console.log("successfully added peerId to localStorage");
@@ -256,8 +263,14 @@ class ServerConnection {
 
         wsUrl.searchParams.append('webrtc_supported', window.isRtcSupported ? 'true' : 'false');
 
-        const peerId = sessionStorage.getItem('peer_id');
-        const peerIdHash = sessionStorage.getItem('peer_id_hash');
+        let peerId = this._peerId || null;
+        let peerIdHash = this._peerIdHash || null;
+        try {
+            peerId = sessionStorage.getItem('peer_id') || peerId;
+            peerIdHash = sessionStorage.getItem('peer_id_hash') || peerIdHash;
+        } catch {
+            // Use in-memory peer identity if sessionStorage is unavailable.
+        }
         if (peerId && peerIdHash) {
             wsUrl.searchParams.append('peer_id', peerId);
             wsUrl.searchParams.append('peer_id_hash', peerIdHash);
@@ -269,12 +282,18 @@ class ServerConnection {
     _disconnect() {
         this.send({ type: 'disconnect' });
 
-        const peerId = sessionStorage.getItem('peer_id');
+        let peerId = this._peerId || null;
+        try {
+            peerId = sessionStorage.getItem('peer_id') || peerId;
+        } catch {
+            // Use in-memory peer identity if sessionStorage is unavailable.
+        }
         BrowserTabsConnector
             .removePeerIdFromLocalStorage(peerId)
             .then(_ => {
                 console.log("successfully removed peerId from localStorage");
-            });
+            })
+            .catch(() => {});
 
         if (!this._socket) return;
 
@@ -294,6 +313,10 @@ class ServerConnection {
 
     _onVisibilityChange() {
         if (document.hidden) return;
+        if (this._isConnected()) {
+            this.send({ type: 'pong' });
+            return;
+        }
         this._connect();
     }
 
@@ -1052,7 +1075,7 @@ class PeersManager {
 
     _onMessage(message) {
         const peerId = message.sender.id;
-        this.peers[peerId].onServerMessage(message);
+        this.peers[peerId]?.onServerMessage(message);
     }
 
     _refreshPeer(peerId, roomType, roomId) {

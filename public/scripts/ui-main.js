@@ -304,7 +304,11 @@ class FooterUI {
                 })
                 .catch(_ => {
                     console.log("This browser does not support IndexedDB. Use localStorage instead.");
-                    localStorage.setItem('edited_display_name', newDisplayName);
+                    try {
+                        localStorage.setItem('edited_display_name', newDisplayName);
+                    } catch {
+                        // Keep display name for the current session only.
+                    }
                     Events.fire('notify-user', Localization.getTranslation("notifications.display-name-changed-temporarily"));
                 })
                 .finally(() => {
@@ -316,7 +320,11 @@ class FooterUI {
             PersistentStorage.delete('edited_display_name')
                 .catch(_ => {
                     console.log("This browser does not support IndexedDB. Use localStorage instead.")
-                    localStorage.removeItem('edited_display_name');
+                    try {
+                        localStorage.removeItem('edited_display_name');
+                    } catch {
+                        // Ignore storage errors in restricted contexts.
+                    }
                 })
                 .finally(() => {
                     Events.fire('notify-user', Localization.getTranslation("notifications.display-name-random-again"));
@@ -334,8 +342,12 @@ class FooterUI {
                     resolve(displayName);
                 })
                 .catch(_ => {
-                    let displayName = localStorage.getItem('edited_display_name');
-                    if (!displayName) displayName = "";
+                    let displayName = "";
+                    try {
+                        displayName = localStorage.getItem('edited_display_name') || "";
+                    } catch {
+                        displayName = "";
+                    }
                     resolve(displayName);
                 })
         });
