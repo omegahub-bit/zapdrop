@@ -197,8 +197,17 @@ export default class Peer {
         return /^([0-9]|[a-f]){8}-(([0-9]|[a-f]){4}-){3}([0-9]|[a-f]){12}$/.test(uuid);
     }
 
+    getPeerIdHash(peerId = this.id) {
+        const sign = this.conf.signPeerId || hasher.hashCodeSalted;
+        return sign(peerId);
+    }
+
     isPeerIdHashValid(peerId, peerIdHash) {
-        return peerIdHash === hasher.hashCodeSalted(peerId);
+        if (typeof peerIdHash !== 'string' || !/^[a-f0-9]{64}$/.test(peerIdHash)) return false;
+        return crypto.timingSafeEqual(
+            Buffer.from(peerIdHash, 'hex'),
+            Buffer.from(this.getPeerIdHash(peerId), 'hex')
+        );
     }
 
     addRoomSecret(roomSecret) {

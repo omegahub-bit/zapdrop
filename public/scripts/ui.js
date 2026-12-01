@@ -826,14 +826,7 @@ class LanguageSelectDialog extends Dialog {
         e.preventDefault()
         let languageCode = e.target.value;
 
-        if (languageCode) {
-            localStorage.setItem('language_code', languageCode);
-        }
-        else {
-            localStorage.removeItem('language_code');
-        }
-
-        Localization.setTranslation(languageCode)
+        Localization.setLanguagePreference(languageCode)
             .then(_ => this.hide());
     }
 }
@@ -1820,10 +1813,7 @@ class PublicRoomDialog extends Dialog {
 
         if (!roomId) return;
 
-        this.roomId = roomId;
-        this._setKeyAndQrCode();
-
-        this._joinPublicRoom(roomId, true);
+        this._joinPublicRoom(roomId);
     }
 
     _onSubmit(e) {
@@ -1836,52 +1826,45 @@ class PublicRoomDialog extends Dialog {
         this._joinPublicRoom(inputKey);
     }
 
-    _joinPublicRoom(roomId, createIfInvalid = false) {
+    _joinPublicRoom(roomId) {
         roomId = roomId.toLowerCase();
         if (/^[a-z]{5}$/g.test(roomId)) {
             this.roomIdJoin = roomId;
 
             this.inputKeyContainer.focusLastChar();
 
-            Events.fire('join-public-room', {
-                roomId: roomId,
-                createIfInvalid: createIfInvalid
-            });
+            Events.fire('join-public-room', {roomId});
         }
     }
 
     _onPeers(message) {
-        message.peers.forEach(messagePeer => {
-            this._evaluateJoinedPeer(messagePeer.id, message.roomId);
-        });
+        if (message.roomType !== 'public-id') return;
+        this._confirmPublicRoom(message.roomId, message.peers.length > 0);
     }
 
     _onPeerJoined(message) {
-        this._evaluateJoinedPeer(message.peer.id, message.roomId);
+        if (message.roomType === 'public-id') this._confirmPublicRoom(message.roomId, true);
     }
 
-    _evaluateJoinedPeer(peerId, roomId) {
-        const isInitiatedRoomId = roomId === this.roomId;
-        const isJoinedRoomId = roomId === this.roomIdJoin;
-
-        if (!peerId || !roomId || !(isInitiatedRoomId || isJoinedRoomId)) return;
-
-        this.hide();
+    _confirmPublicRoom(roomId, hasOtherPeers) {
+        if (!roomId || (roomId !== this.roomId && roomId !== this.roomIdJoin)) return;
 
         sessionStorage.setItem('public_room_id', roomId);
-
-        if (isJoinedRoomId) {
+        if (this.roomIdJoin === roomId) {
             this.roomId = roomId;
-            this.roomIdJoin = false;
+            this.roomIdJoin = null;
             this._setKeyAndQrCode();
         }
+        if (hasOtherPeers) this.hide();
     }
 
     _onPublicRoomIdInvalid(roomId) {
-        Events.fire('notify-user', Localization.getTranslation("notifications.public-room-id-invalid"));
-        if (roomId === sessionStorage.getItem('public_room_id')) {
-            sessionStorage.removeItem('public_room_id');
+        if (roomId === this.roomId || roomId === sessionStorage.getItem('public_room_id')) {
+            this._cleanUp();
+        } else if (roomId === this.roomIdJoin) {
+            this.roomIdJoin = null;
         }
+        Events.fire('notify-user', Localization.getTranslation("notifications.public-room-id-invalid"));
     }
 
     _leavePublicRoom() {
@@ -1889,10 +1872,10 @@ class PublicRoomDialog extends Dialog {
     }
 
     _onPublicRoomLeft() {
-        let publicRoomId = this.roomId.toUpperCase();
+        const publicRoomId = this.roomId?.toUpperCase();
         this.hide();
         this._cleanUp();
-        Events.fire('notify-user', Localization.getTranslation("notifications.public-room-left", null, {publicRoomId: publicRoomId}));
+        if (publicRoomId) Events.fire('notify-user', Localization.getTranslation("notifications.public-room-left", null, {publicRoomId}));
     }
 
     show() {
@@ -1907,6 +1890,7 @@ class PublicRoomDialog extends Dialog {
 
     _cleanUp() {
         this.roomId = null;
+        this.roomIdJoin = null;
         this.inputKeyContainer._cleanUp();
         sessionStorage.removeItem('public_room_id');
         this.$footerBadgePublicRoomDevices.setAttribute('hidden', true);

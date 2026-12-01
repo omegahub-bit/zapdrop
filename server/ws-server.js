@@ -1,7 +1,9 @@
 import crypto from "crypto"
 
 import Peer from "./peer.js";
-import {hasher, randomizer} from "./helper.js";
+import {randomizer} from "./helper.js";
+
+const publicRoomRetentionMs = 3 * 60 * 1000;
 
 export default class PairDropWsServer {
 
@@ -12,6 +14,7 @@ export default class PairDropWsServer {
         this._roomSecrets = Object.create(null);
         this._keepAliveTimers = Object.create(null);
         this._joinAttempts = new Map();
+        this._publicRoomReservations = conf.publicRoomReservations || new Map();
     }
 
     connect(socket, request) {
@@ -39,7 +42,7 @@ export default class PairDropWsServer {
             displayName: peer.name.displayName,
             deviceName: peer.name.deviceName,
             peerId: peer.id,
-            peerIdHash: hasher.hashCodeSalted(peer.id)
+            peerIdHash: peer.getPeerIdHash()
         });
     }
 
@@ -120,9 +123,7 @@ export default class PairDropWsServer {
                 if (this._conf.wsFallback) {
                     this._signalAndRelay(sender, message);
                 }
-                else {
-                    console.log("Websocket fallback is not activated on this instance.")
-                }
+
         }
     }
 
@@ -288,11 +289,28 @@ export default class PairDropWsServer {
         });
     }
 
+    maintainPublicRoomReservations(now = Date.now()) {
+        let hasReservations = false;
+        for (const [roomId, expiresAt] of this._publicRoomReservations.entries()) {
+            if (this._rooms[roomId]) {
+                this._publicRoomReservations.set(roomId, now + publicRoomRetentionMs);
+                hasReservations = true;
+            } else if (expiresAt <= now) {
+                this._publicRoomReservations.delete(roomId);
+            } else {
+                hasReservations = true;
+            }
+        }
+        return hasReservations;
+    }
+
     _onCreatePublicRoom(sender) {
+        if (!this._conf.publicRoomReservations) this.maintainPublicRoomReservations();
+        const now = Date.now();
         let publicRoomId;
         do {
             publicRoomId = randomizer.getRandomString(5, true).toLowerCase();
-        } while (this._rooms[publicRoomId]);
+        } while (this._rooms[publicRoomId] || this._publicRoomReservations.get(publicRoomId) > now);
 
         this._send(sender, {
             type: 'public-room-created',
@@ -308,17 +326,17 @@ export default class PairDropWsServer {
         const roomId = message.publicRoomId;
         if (typeof roomId !== 'string' || !/^[a-z]{5}$/.test(roomId)) return;
         const room = this._rooms[roomId];
-        if (!room || (Object.keys(room).length >= 12 && room[sender.id] !== sender)) {
+        const reserved = this._publicRoomReservations.get(roomId) > Date.now();
+        if ((!room && !reserved) || (room && Object.keys(room).length >= 12 && !room[sender.id])) {
             this._send(sender, { type: 'public-room-id-invalid', publicRoomId: message.publicRoomId });
             return;
         }
 
-        this._leavePublicRoom(sender);
-        this._joinPublicRoom(sender, message.publicRoomId);
+        this._joinPublicRoom(sender, roomId);
     }
 
     _onLeavePublicRoom(sender) {
-        this._leavePublicRoom(sender, true);
+        this._leavePublicRoom(sender, true, false);
         this._send(sender, { type: 'public-room-left' });
     }
 
@@ -374,12 +392,15 @@ export default class PairDropWsServer {
     }
 
     _joinPublicRoom(peer, publicRoomId) {
-        // prevent joining of 2 public rooms simultaneously
+        if (peer.publicRoomId === publicRoomId && this._rooms[publicRoomId]?.[peer.id] === peer) return;
+
         this._leavePublicRoom(peer);
-
-        this._joinRoom(peer, 'public-id', publicRoomId);
-
+        if (!this._rooms[publicRoomId]) {
+            this._publicRoomReservations.set(publicRoomId, Date.now() + publicRoomRetentionMs);
+            this._conf.onPublicRoomActive?.();
+        }
         peer.publicRoomId = publicRoomId;
+        this._joinRoom(peer, 'public-id', publicRoomId);
     }
 
     _joinRoom(peer, roomType, roomId) {
@@ -412,12 +433,19 @@ export default class PairDropWsServer {
         peer.removeRoomSecret(roomSecret);
     }
 
-    _leavePublicRoom(peer, disconnect = false) {
-        if (!peer.publicRoomId) return;
-
-        this._leaveRoom(peer, 'public-id', peer.publicRoomId, disconnect);
+    _leavePublicRoom(peer, disconnect = false, retain = disconnect) {
+        const roomId = peer.publicRoomId;
+        if (!roomId) return;
 
         peer.publicRoomId = null;
+        this._leaveRoom(peer, 'public-id', roomId, disconnect);
+        if (this._rooms[roomId]) return;
+
+        if (retain) {
+            this._publicRoomReservations.set(roomId, Date.now() + publicRoomRetentionMs);
+        } else {
+            this._publicRoomReservations.delete(roomId);
+        }
     }
 
     _leaveRoom(peer, roomType, roomId, disconnect = false) {

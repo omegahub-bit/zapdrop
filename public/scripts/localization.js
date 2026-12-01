@@ -18,11 +18,15 @@ class Localization {
 
         Localization.systemLocale = Localization.getSupportedOrDefaultLocales(navigator.languages);
 
-        let storedLanguageCode = localStorage.getItem('language_code');
-
-        Localization.initialLocale = storedLanguageCode && Localization.localeIsSupported(storedLanguageCode)
-            ? storedLanguageCode
-            : Localization.systemLocale;
+        try {
+            Localization.languagePreference = localStorage.getItem('language_code');
+        } catch {
+            Localization.languagePreference = null;
+        }
+        const preference = Localization.languagePreference;
+        Localization.initialLocale = preference === 'system'
+            ? Localization.systemLocale
+            : Localization.localeIsSupported(preference) ? preference : 'pt-BR';
     }
 
     static localeIsSupported(locale) {
@@ -103,7 +107,17 @@ class Localization {
     }
 
     static isSystemLocale() {
-        return !localStorage.getItem('language_code');
+        return Localization.languagePreference === 'system';
+    }
+
+    static setLanguagePreference(locale) {
+        Localization.languagePreference = locale || 'system';
+        try {
+            localStorage.setItem('language_code', Localization.languagePreference);
+        } catch {
+            // The current tab can still switch languages without browser storage.
+        }
+        return Localization.setTranslation(locale);
     }
 
     static async fetchTranslationsFor(newLocale) {
