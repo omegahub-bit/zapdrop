@@ -749,7 +749,9 @@ class RTCPeer extends Peer {
         super(serverConnection, isCaller, peerId, roomType, roomId);
 
         this.rtcSupported = true;
-        this.rtcConfig = rtcConfig
+        this.rtcConfig = rtcConfig;
+        this._pendingIce = [];
+        this._diagnose = new URLSearchParams(location.search).get('zapdrop-test') === '1';
 
         if (!this._isCaller) return; // we will listen for a caller
         this._connect();
@@ -769,7 +771,9 @@ class RTCPeer extends Peer {
     _openConnection() {
         this._conn = new RTCPeerConnection(this.rtcConfig);
         this._conn.onicecandidate = e => this._onIceCandidate(e);
-        this._conn.onicecandidateerror = e => this._onError(e);
+        this._conn.onicecandidateerror = event => {
+            if (this._diagnose) console.info('ZapDrop ICE server error', event.errorCode);
+        };
         this._conn.onconnectionstatechange = _ => this._onConnectionStateChange();
         this._conn.oniceconnectionstatechange = e => this._onIceConnectionStateChange(e);
     }
@@ -800,28 +804,36 @@ class RTCPeer extends Peer {
 
     _onIceCandidate(event) {
         if (!event.candidate) return;
-        this._sendSignal({ ice: event.candidate });
+        if (this._diagnose) console.info('ZapDrop local ICE candidate', event.candidate.type);
+        this._sendSignal({ice: event.candidate.toJSON()});
     }
 
-    onServerMessage(message) {
+    async onServerMessage(message) {
         if (!this._conn) this._connect();
+        const connection = this._conn;
 
-        if (message.sdp) {
-            this._conn
-                .setRemoteDescription(message.sdp)
-                .then(_ => {
-                    if (message.sdp.type === 'offer') {
-                        return this._conn
-                            .createAnswer()
-                            .then(d => this._onDescription(d));
-                    }
-                })
-                .catch(e => this._onError(e));
-        }
-        else if (message.ice) {
-            this._conn
-                .addIceCandidate(new RTCIceCandidate(message.ice))
-                .catch(e => this._onError(e));
+        try {
+            if (message.sdp) {
+                if (this._diagnose) console.info('ZapDrop remote SDP', message.sdp.type);
+                await connection.setRemoteDescription(message.sdp);
+                const candidates = this._pendingIce.splice(0);
+                for (const candidate of candidates) {
+                    await connection.addIceCandidate(candidate).catch(error => this._onError(error));
+                }
+                if (message.sdp.type === 'offer') {
+                    const answer = await connection.createAnswer();
+                    this._onDescription(answer);
+                }
+            } else if (message.ice) {
+                if (this._diagnose) console.info('ZapDrop remote ICE candidate');
+                if (connection.remoteDescription) {
+                    await connection.addIceCandidate(message.ice);
+                } else if (this._pendingIce.length < 64) {
+                    this._pendingIce.push(message.ice);
+                }
+            }
+        } catch (error) {
+            this._onError(error);
         }
     }
 
