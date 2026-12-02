@@ -88,8 +88,38 @@ export default class Peer {
             ? ipv6Network(new URL('http://[' + this.ip + ']/').hostname.slice(1, -1))
             : this.ip;
         // Keep the network key separate from per-address limits and from printable room secrets.
+        this.addressFamily = addressFamily;
         this.discoveryRoom = addressFamily ? 'ip:' + hasher.hashCodeSalted(network).slice(0, 40) : null;
+        this.discoveryRooms = this.discoveryRoom ? [this.discoveryRoom] : [];
         this.ip = hasher.hashCodeSalted(this.ip);
+    }
+
+    computePublicDiscoveryRoom(rawIp) {
+        if (typeof rawIp !== 'string') return null;
+        let ip = rawIp.trim();
+        if (ip.toLowerCase().startsWith('::ffff:') && isIP(ip.slice(7)) === 4) {
+            ip = ip.slice(7);
+        }
+        const family = isIP(ip);
+        if (!family) return null;
+        if (ip === '::1' || ip === '::' || ip.startsWith('127.') || ip.startsWith('0.') || ip.startsWith('169.254.') || this.ipIsPrivate(ip)) {
+            return null;
+        }
+        const network = this.conf.discoverIpv6Subnet && family === 6 && ip.includes(':')
+            ? ipv6Network(new URL('http://[' + ip + ']/').hostname.slice(1, -1))
+            : ip;
+        return {
+            family,
+            roomId: 'ip:' + hasher.hashCodeSalted(network).slice(0, 40)
+        };
+    }
+
+    addDiscoveryRoom(roomId) {
+        if (roomId && !this.discoveryRooms.includes(roomId)) {
+            this.discoveryRooms.push(roomId);
+            return true;
+        }
+        return false;
     }
 
     ipIsPrivate(ip) {

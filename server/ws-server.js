@@ -80,6 +80,9 @@ export default class PairDropWsServer {
             case 'join-ip-room':
                 if (this._conf.discoverByIp !== false) this._joinIpRoom(sender);
                 break;
+            case 'join-stun-rooms':
+                if (this._conf.discoverByIp !== false) this._onJoinStunRooms(sender, message);
+                break;
             case 'room-secrets':
                 this._onRoomSecrets(sender, message);
                 break;
@@ -132,7 +135,16 @@ export default class PairDropWsServer {
     _signalAndRelay(sender, message) {
         if (!['ip', 'secret', 'public-id'].includes(message.roomType)) return;
         if (typeof message.to !== 'string' || !Peer.isValidUuid(message.to)) return;
-        const roomId = message.roomType === 'ip' ? sender.discoveryRoom : message.roomId;
+        let roomId;
+        if (message.roomType === 'ip') {
+            if (typeof message.roomId === 'string' && sender.discoveryRooms.includes(message.roomId) && this._rooms[message.roomId]?.[message.to]) {
+                roomId = message.roomId;
+            } else {
+                roomId = sender.discoveryRooms.find(id => this._rooms[id]?.[sender.id] === sender && this._rooms[id]?.[message.to]) || sender.discoveryRoom;
+            }
+        } else {
+            roomId = message.roomId;
+        }
         if (typeof roomId !== 'string') return;
         if (message.roomType === 'secret' && !sender.roomSecrets.includes(roomId)) return;
         if (message.roomType === 'public-id' && sender.publicRoomId !== roomId) return;
@@ -383,7 +395,37 @@ export default class PairDropWsServer {
     }
 
     _joinIpRoom(peer) {
-        if (peer.discoveryRoom) this._joinRoom(peer, 'ip', peer.discoveryRoom);
+        if (peer.discoveryRoom) {
+            this._joinRoom(peer, 'ip', peer.discoveryRoom);
+            const roomSize = Object.keys(this._rooms[peer.discoveryRoom] || {}).length;
+            console.info('ZapDrop IP room joined', {
+                source: 'cf',
+                family: peer.addressFamily === 6 ? 'v6' : (peer.addressFamily === 4 ? 'v4' : 'unknown'),
+                roomPeers: roomSize
+            });
+        }
+    }
+
+    _onJoinStunRooms(peer, message) {
+        if (peer.stunRoomsJoined || !Array.isArray(message.ips)) return;
+        peer.stunRoomsJoined = true;
+
+        const seenFamilies = new Set();
+        for (const rawIp of message.ips.slice(0, 6)) {
+            const computed = peer.computePublicDiscoveryRoom(rawIp);
+            if (!computed || seenFamilies.has(computed.family)) continue;
+            seenFamilies.add(computed.family);
+            if (peer.addDiscoveryRoom(computed.roomId)) {
+                this._joinRoom(peer, 'ip', computed.roomId);
+                const roomSize = Object.keys(this._rooms[computed.roomId] || {}).length;
+                console.info('ZapDrop IP room joined', {
+                    source: 'stun',
+                    family: computed.family === 6 ? 'v6' : 'v4',
+                    roomPeers: roomSize
+                });
+            }
+            if (seenFamilies.size >= 2) break;
+        }
     }
 
     _joinSecretRoom(peer, roomSecret) {
@@ -430,7 +472,9 @@ export default class PairDropWsServer {
 
 
     _leaveIpRoom(peer, disconnect = false) {
-        if (peer.discoveryRoom) this._leaveRoom(peer, 'ip', peer.discoveryRoom, disconnect);
+        for (const roomId of [...peer.discoveryRooms]) {
+            this._leaveRoom(peer, 'ip', roomId, disconnect);
+        }
     }
 
     _leaveSecretRoom(peer, roomSecret, disconnect = false) {

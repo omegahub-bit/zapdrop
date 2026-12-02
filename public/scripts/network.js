@@ -9,7 +9,10 @@ class ServerConnection {
         }
 
         Events.on('room-secrets', e => this.send({ type: 'room-secrets', roomSecrets: e.detail }));
-        Events.on('join-ip-room', _ => this.send({ type: 'join-ip-room'}));
+        Events.on('join-ip-room', _ => {
+            this.send({ type: 'join-ip-room'});
+            this._joinStunRooms();
+        });
         Events.on('room-secrets-deleted', e => this.send({ type: 'room-secrets-deleted', roomSecrets: e.detail}));
         Events.on('regenerate-room-secret', e => this.send({ type: 'regenerate-room-secret', roomSecret: e.detail}));
         Events.on('pair-device-initiate', _ => this._onPairDeviceInitiate());
@@ -93,6 +96,87 @@ class ServerConnection {
         console.log('WS: server connected');
         Events.fire('ws-connected');
         if (this._isReconnect) Events.fire('notify-user', Localization.getTranslation("notifications.connected"));
+    }
+
+    _joinStunRooms() {
+        if (!window.isRtcSupported || !this._wsConfig?.rtcConfig) return;
+        const socket = this._socket;
+        if (!socket || socket.readyState !== socket.OPEN) return;
+
+        let pc;
+        try {
+            pc = new RTCPeerConnection(this._wsConfig.rtcConfig);
+        } catch {
+            return;
+        }
+
+        const found = { v4: null, v6: null };
+        let finished = false;
+        let timer = null;
+
+        const finish = () => {
+            if (finished) return;
+            finished = true;
+            if (timer) clearTimeout(timer);
+            try { pc.onicecandidate = null; pc.onicegatheringstatechange = null; pc.close(); } catch {}
+            const ips = [found.v4, found.v6].filter(Boolean);
+            if (ips.length && this._socket === socket && this._isConnected()) {
+                this.send({ type: 'join-stun-rooms', ips });
+            }
+        };
+
+        const isPublicIpv4 = ip => {
+            if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return false;
+            const parts = ip.split('.').map(Number);
+            if (parts.some(n => n > 255)) return false;
+            if (parts[0] === 0 || parts[0] === 10 || parts[0] === 127) return false;
+            if (parts[0] === 169 && parts[1] === 254) return false;
+            if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return false;
+            if (parts[0] === 192 && parts[1] === 168) return false;
+            return true;
+        };
+
+        const isPublicIpv6 = ip => {
+            if (!ip.includes(':') || ip.endsWith('.local')) return false;
+            const lower = ip.toLowerCase();
+            if (lower === '::' || lower === '::1' || lower.startsWith('::ffff:')) return false;
+            const first = lower.split(':').find(Boolean) || '';
+            if (first === 'fe80' || /^fe[c-f][0-9a-f]$/.test(first) || /^f[cd][0-9a-f]{2}$/.test(first) || first === '100') return false;
+            return true;
+        };
+
+        pc.onicecandidate = event => {
+            if (!event.candidate) {
+                finish();
+                return;
+            }
+            const raw = event.candidate.candidate || '';
+            const match = raw.match(/candidate:\S+\s+\d+\s+\S+\s+\d+\s+([^\s]+)\s+\d+\s+typ\s+(\S+)/i);
+            const address = event.candidate.address || (match ? match[1] : '');
+            const type = (event.candidate.type || (match ? match[2] : '')).toLowerCase();
+            if (!address) return;
+
+            if (!found.v4 && (type === 'srflx' || type === 'prflx') && isPublicIpv4(address)) {
+                found.v4 = address;
+            } else if (!found.v6 && (type === 'srflx' || type === 'prflx' || type === 'host') && isPublicIpv6(address)) {
+                found.v6 = address;
+            }
+            if (found.v4 && found.v6) finish();
+        };
+
+        pc.onicegatheringstatechange = () => {
+            if (pc.iceGatheringState === 'complete') finish();
+        };
+
+        timer = setTimeout(finish, 2500);
+        try {
+            pc.createDataChannel('ip-probe');
+            pc.createOffer()
+                .then(offer => pc.setLocalDescription(offer))
+                .catch(finish);
+        } catch {
+            finish();
+        }
     }
 
     _onPairDeviceInitiate() {
