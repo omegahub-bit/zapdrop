@@ -48,6 +48,9 @@ export default {
         headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
         headers.set('X-Content-Type-Options', 'nosniff');
         headers.set('Referrer-Policy', 'no-referrer');
+        if (url.pathname === '/service-worker.js' || url.pathname === '/' || url.pathname === '/index.html') {
+            headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+        }
         return new Response(asset.body, {status: asset.status, headers});
     }
 };

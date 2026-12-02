@@ -1,4 +1,4 @@
-const cacheVersion = 'v1.11.3-zapdrop.8';
+const cacheVersion = 'v1.11.3-zapdrop.9';
 const cacheTitle = `zapdrop-cache-${cacheVersion}`;
 const relativePathsToCache = [
     './',
@@ -111,13 +111,15 @@ const fromNetwork = (request, timeout) =>
                 }
 
                 clearTimeout(timeoutId);
+                const responseClone = response.clone();
                 resolve(response);
 
                 // Prevent requests that are in relativePathsNotToCache from being cached
-                if (doNotCacheRequest(request)) return;
+                if (doNotCacheRequest(request) || !response.ok) return;
 
-                updateCache(request)
-                    .then(() => console.log("Cache successfully updated for", request.url))
+                caches
+                    .open(cacheTitle)
+                    .then(cache => cache.put(request, responseClone))
                     .catch(err => console.log("Cache could not be updated for", request.url, err));
             })
             .catch(error => {
@@ -182,23 +184,18 @@ self.addEventListener('fetch', function(event) {
         })());
     }
     else {
-        // Regular requests not related to Web Share Target:
-        // If request is excluded from cache -> respondWith fromNetwork
-        // else -> try fromCache first
+        // Network-first so clients never get stuck on stale signaling/UI scripts;
+        // fall back to cache if offline or network times out.
         event.respondWith(
             doNotCacheRequest(event.request)
                 ? fromNetwork(event.request, 10000)
-                : fromCache(event.request)
-                    .then(rsp => {
-                        // if fromCache resolves to undefined fetch from network instead
-                        if (!rsp) {
-                            throw new Error("No match found.");
-                        }
-                        return rsp;
-                    })
+                : fromNetwork(event.request, 4000)
                     .catch(error => {
-                        console.error("Could not retrieve request from cache:", event.request.url, error);
-                        return fromNetwork(event.request, 10000);
+                        console.warn("Falling back to cache for:", event.request.url, error);
+                        return fromCache(event.request).then(rsp => {
+                            if (!rsp) throw error;
+                            return rsp;
+                        });
                     })
         );
     }

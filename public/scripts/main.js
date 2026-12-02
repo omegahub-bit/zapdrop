@@ -71,12 +71,21 @@ class PairDrop {
 
     registerServiceWorker() {
         if ('serviceWorker' in navigator) {
+            const hadController = !!navigator.serviceWorker.controller;
+            let reloaded = false;
+            navigator.serviceWorker.addEventListener('controllerchange', () => {
+                if (!hadController || reloaded) return;
+                reloaded = true;
+                location.reload();
+            });
             navigator.serviceWorker
-                .register('service-worker.js')
+                .register('service-worker.js', { updateViaCache: 'none' })
                 .then(serviceWorker => {
                     console.log('Service Worker registered');
-                    window.serviceWorker = serviceWorker
-                });
+                    window.serviceWorker = serviceWorker;
+                    serviceWorker.update().catch(() => {});
+                })
+                .catch(err => console.warn('Service Worker registration failed:', err));
         }
     }
 
