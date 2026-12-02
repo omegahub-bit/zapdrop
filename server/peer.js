@@ -187,10 +187,12 @@ export default class Peer {
             deviceName = ua.os.name.replace('Mac OS', 'Mac') + ' ';
         }
 
-        if (ua.device.model) {
+        if (ua.device.model && ua.device.model !== 'Macintosh') {
             deviceName += ua.device.model;
-        } else {
+        } else if (ua.browser.name) {
             deviceName += ua.browser.name;
+        } else if (ua.device.model) {
+            deviceName += ua.device.model;
         }
 
         if (!deviceName) {
