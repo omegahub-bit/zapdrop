@@ -2,6 +2,8 @@ class ServerConnection {
 
     constructor() {
         Events.on('pagehide', _ => this._disconnect());
+        Events.on('beforeunload', _ => this._disconnect());
+        window.addEventListener('unload', () => this._disconnect());
         Events.on(window.visibilityChangeEvent, _ => this._onVisibilityChange());
 
         if (navigator.connection) {
@@ -1376,7 +1378,9 @@ class PeersManager {
     _onPeerDisconnected(peerId) {
         const peer = this.peers[peerId];
         delete this.peers[peerId];
-        if (!peer || !peer._conn) return;
+        if (!peer) return;
+        peer._clearFallbackTimer?.();
+        if (!peer._conn) return;
         if (peer._channel) peer._channel.onclose = null;
         peer._conn.close();
         peer._busy = false;
